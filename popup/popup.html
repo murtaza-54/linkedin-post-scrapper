@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LinkedIn Scraper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <img src="../icons/icon48.png" class="icon" alt="icon" onerror="this.style.display='none'"/>
+      <h1 class="title">LinkedIn Scraper</h1>
+    </div>
+
+    <div class="form-row">
+      <label class="label" for="limit">Number of posts to collect</label>
+      <input id="limit" class="number" type="number" min="1" placeholder="e.g. 5" />
+    </div>
+
+    <button id="scrapeBtn" class="btn">Start Scraping</button>
+
+    <div id="status" class="status"></div>
+
+    <div id="resultArea" class="mt-2 hidden">
+      <div class="result-controls">
+        <button id="downloadBtn" class="btn small">Download JSON</button>
+        <button id="copyBtn" class="btn small">Copy JSON</button>
+      </div>
+      <textarea id="jsonOutput" readonly rows="12"></textarea>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
