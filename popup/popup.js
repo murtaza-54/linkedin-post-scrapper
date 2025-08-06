@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const jsonOutput = document.getElementById('jsonOutput');
   const downloadBtn = document.getElementById('downloadBtn');
   const copyBtn = document.getElementById('copyBtn');
+  const saveBtn = document.getElementById('saveBtn');
 
   function setStatus(text, cls = '') {
     statusDiv.textContent = text;
@@ -24,7 +25,48 @@ document.addEventListener('DOMContentLoaded', () => {
     jsonOutput.value = '';
   }
 
-  scrapeBtn.addEventListener('click', () => {
+  function sendScrapeMessage(tabId, limit) {
+    return new Promise((resolve, reject) => {
+      chrome.tabs.sendMessage(tabId, { action: 'scrape', limit }, (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (!response) {
+          reject(new Error('No response from content script'));
+          return;
+        }
+        resolve(response);
+      });
+    });
+  }
+
+  function queryActiveTab() {
+    return new Promise((res, rej) => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (chrome.runtime.lastError) {
+          rej(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        res(tabs && tabs.length ? tabs[0] : null);
+      });
+    });
+  }
+
+  // Ask background to save posts
+  function askBackgroundToSave(posts) {
+    return new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage({ action: 'saveToFirebase', posts }, (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        resolve(response);
+      });
+    });
+  }
+
+  scrapeBtn.addEventListener('click', async () => {
     clearResults();
     const limit = parseInt(limitInput.value, 10);
     if (!limit || limit <= 0) {
@@ -35,42 +77,52 @@ document.addEventListener('DOMContentLoaded', () => {
     setStatus('Sending scrape command to the active tab...', 'busy');
     scrapeBtn.disabled = true;
 
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (!tabs || tabs.length === 0) {
+    try {
+      const tab = await queryActiveTab();
+      if (!tab) {
         setStatus('No active tab found.', 'error');
-        scrapeBtn.disabled = false;
         return;
       }
 
-      const tabId = tabs[0].id;
-
-      // Send message to content script
-      chrome.tabs.sendMessage(tabId, { action: 'scrape', limit }, (response) => {
-        scrapeBtn.disabled = false;
-
-        if (chrome.runtime.lastError) {
-          // Content script may not be injected on this page
-          setStatus('Error: ' + chrome.runtime.lastError.message, 'error');
-          console.error('sendMessage lastError:', chrome.runtime.lastError);
-          return;
-        }
-
-        if (!response) {
-          setStatus('No response from page. Make sure you are on a LinkedIn page and it is loaded.', 'error');
-          return;
-        }
+      try {
+        const response = await sendScrapeMessage(tab.id, limit);
 
         if (response.status === 'success') {
-          setStatus(`Scraped ${response.data.length} posts.`, 'success');
-          showResults(response.data);
+          const posts = Array.isArray(response.data) ? response.data : (response.data.posts || []);
+          setStatus(`Scraped ${posts.length} posts.`, 'success');
+          showResults(posts);
+
+          // Auto-save: ask background to persist
+          setStatus('Sending data to background to save...', 'busy');
+          try {
+            const bgResp = await askBackgroundToSave(posts);
+            if (bgResp && bgResp.status === 'ok') {
+              setStatus(`Saved batch (ID: ${bgResp.id})`, 'success');
+            } else {
+              setStatus('Save failed: ' + (bgResp?.message || 'unknown'), 'error');
+            }
+          } catch (saveErr) {
+            console.error('Background save error:', saveErr);
+            setStatus('Save failed: ' + (saveErr.message || saveErr), 'error');
+          }
+
         } else {
           setStatus('Scrape failed: ' + (response.message || 'unknown error'), 'error');
           console.error('Scrape response:', response);
         }
-      });
-    });
+      } catch (sendErr) {
+        console.error('sendMessage error', sendErr);
+        setStatus('Error sending message: ' + (sendErr.message || sendErr), 'error');
+      }
+    } catch (err) {
+      console.error('Unexpected error', err);
+      setStatus('Unexpected error: ' + (err.message || err), 'error');
+    } finally {
+      scrapeBtn.disabled = false;
+    }
   });
 
+  // Download JSON
   downloadBtn.addEventListener('click', () => {
     const text = jsonOutput.value;
     if (!text) return;
@@ -78,12 +130,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const now = new Date().toISOString().replace(/[:.]/g,'-');
+    const now = new Date().toISOString().replace(/[:.]/g, '-');
     a.download = `linkedin_posts_${now}.json`;
     a.click();
     URL.revokeObjectURL(url);
   });
 
+  // Copy JSON
   copyBtn.addEventListener('click', () => {
     const text = jsonOutput.value;
     if (!text) return;
@@ -93,5 +146,35 @@ document.addEventListener('DOMContentLoaded', () => {
     }).catch(err => {
       setStatus('Copy failed: ' + (err.message || err), 'error');
     });
+  });
+
+  // Manual Save button (sends to background too)
+  saveBtn.addEventListener('click', async () => {
+    const text = jsonOutput.value;
+    if (!text) {
+      setStatus('No JSON to save.', 'error');
+      return;
+    }
+
+    let posts;
+    try {
+      posts = JSON.parse(text);
+    } catch (err) {
+      setStatus('Invalid JSON: cannot save.', 'error');
+      return;
+    }
+
+    try {
+      setStatus('Saving to Firebase via background...', 'busy');
+      const resp = await askBackgroundToSave(posts);
+      if (resp && resp.status === 'ok') {
+        setStatus(`Saved batch (ID: ${resp.id})`, 'success');
+      } else {
+        setStatus('Save failed: ' + (resp?.message || 'unknown'), 'error');
+      }
+    } catch (err) {
+      console.error('Manual save error', err);
+      setStatus('Save failed: ' + (err.message || err), 'error');
+    }
   });
 });

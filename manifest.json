@@ -1,16 +1,23 @@
 {
   "manifest_version": 3,
-  "name": "LinkedIn Post Scraper (Manual)",
+  "name": "LinkedIn Post Scraper",
   "version": "1.0",
-  "description": "Scrape posts from the current LinkedIn page and return JSON to the popup.",
+  "description": "Scrape posts from the current LinkedIn page and save to Firestore.",
   "permissions": [
     "storage",
     "activeTab",
     "scripting"
   ],
   "host_permissions": [
-    "https://www.linkedin.com/*"
+    "https://www.linkedin.com/*",
+    "https://firestore.googleapis.com/*",
+    "https://www.gstatic.com/*",
+    "https://www.googleapis.com/*"
   ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "LinkedIn Post Scraper"
